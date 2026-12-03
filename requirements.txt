@@ -1,0 +1,8 @@
+openai
+faster-whisper
+edge-tts
+sounddevice
+numpy
+opencv-python
+mediapipe
+pygame

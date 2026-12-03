@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>KAAL // TACTICAL MULTIMODAL OS</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #050a14; color: #0ff; font-family: Consolas, monospace; }
+        #status { position: absolute; bottom: 30px; width: 100%; text-align: center; font-size: 24px; font-weight: bold; text-shadow: 0 0 10px #0ff; }
+        #subtitle { position: absolute; bottom: 80px; width: 100%; text-align: center; font-size: 18px; color: #fff; max-width: 800px; left: 50%; transform: translateX(-50%); }
+    </style>
+    <!-- Import Three.js via CDN -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+    <div id="subtitle"></div>
+    <div id="status">STATUS: LISTENING FOR 'KAAL'...</div>
+    
+    <script type="module">
+        import * as THREE from 'three';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        
+        let scene, camera, renderer, avatar, headMesh, controls;
+        let clock = new THREE.Clock();
+        
+        // 1. Setup basic 3D Scene
+        scene = new THREE.Scene();
+        camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.set(0, 0.5, 2.5); // Position camera looking at the upper body/face
+        
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+        
+        controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.target.set(0, 0.2, 0); // Focus on upper body
+        controls.update();
+        
+        // Cyberpunk Lighting
+        const ambientLight = new THREE.AmbientLight(0x222233, 1.5);
+        scene.add(ambientLight);
+        
+        // Neon Cyan Point Light
+        const cyanLight = new THREE.PointLight(0x00ffff, 50, 10);
+        cyanLight.position.set(-2, 1, 2);
+        scene.add(cyanLight);
+        
+        // Crimson Point Light
+        const redLight = new THREE.PointLight(0xdc143c, 50, 10);
+        redLight.position.set(2, 1, 2);
+        scene.add(redLight);
+        
+        // Digital Matrix Particle Background
+        const particlesGeometry = new THREE.BufferGeometry();
+        const particlesCount = 2000;
+        const posArray = new Float32Array(particlesCount * 3);
+        for(let i=0; i<particlesCount*3; i++) {
+            posArray[i] = (Math.random() - 0.5) * 20; // Spread across a 20x20x20 area
+        }
+        particlesGeometry.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+        const particlesMaterial = new THREE.PointsMaterial({
+            size: 0.03,
+            color: 0x00f3ff,
+            transparent: true,
+            opacity: 0.6,
+            blending: THREE.AdditiveBlending
+        });
+        const particlesMesh = new THREE.Points(particlesGeometry, particlesMaterial);
+        particlesMesh.position.z = -5; // Move behind avatar
+        scene.add(particlesMesh);
+        
+        // 2. Load Local Avatar Model
+        const loader = new GLTFLoader();
+        // Load local GLB model (Make sure to place avatar.glb in ui/web/models/avatar.glb)
+        loader.load('/static/models/avatar.glb', (gltf) => {
+            const model = gltf.scene;
+            
+            // 1. Calculate bounding box, center model at (0,0,0)
+            const box = new THREE.Box3().setFromObject(model);
+            const center = box.getCenter(new THREE.Vector3());
+            const size = box.getSize(new THREE.Vector3());
+            
+            // Center geometry
+            model.position.sub(center);
+            
+            // Wrapper group for scaling and animating
+            avatar = new THREE.Group();
+            avatar.add(model);
+            
+            // Scale appropriately so it fits the viewport
+            const scale = 2.5 / size.y;
+            avatar.scale.set(scale, scale, scale);
+            
+            // Center the model at (0, 0, 0)
+            avatar.position.set(0, 0, 0); 
+            scene.add(avatar);
+            
+            // Traverse the model to find the head mesh containing viseme morph targets
+            model.traverse((child) => {
+                if (child.isMesh && child.morphTargetDictionary) {
+                    if (Object.keys(child.morphTargetDictionary).some(k => k.includes('viseme'))) {
+                        headMesh = child;
+                    }
+                }
+            });
+        }, undefined, (error) => {
+            console.error('Error loading avatar:', error);
+            document.getElementById('status').innerText = "Error: avatar.glb not found in models folder!";
+        });
+        
+        // Lip sync state
+        let isSpeaking = false;
+        
+        // 3. Connect WebSocket to Python Backend
+        const ws = new WebSocket("ws://127.0.0.1:8080/ws");
+        ws.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+            document.getElementById('status').innerText = data.status;
+            
+            // When KAAL wants to speak
+            if (data.state === 'SPEAKING' && data.text) {
+                document.getElementById('subtitle').innerText = data.text;
+                
+                // Use Web Speech API for TTS and Lip-Sync trigger
+                const utterance = new SpeechSynthesisUtterance(data.text);
+                utterance.rate = 1.1; // Slightly faster AI voice
+                
+                // Dynamically select voice based on text content
+                const isHindi = /[\u0900-\u097F]/.test(data.text);
+                const voices = speechSynthesis.getVoices();
+                console.log('Available voices:', voices.map(v => v.name + ' - ' + v.lang));
+                
+                utterance.lang = isHindi ? 'hi-IN' : 'en-US';
+                utterance.pitch = 0.95; // Slightly lower pitch for a solid, masculine cyborg tone
+                
+                if (isHindi) {
+                    const hindiVoices = voices.filter(v => v.lang.includes('hi') || v.lang.includes('IN') || v.name.toLowerCase().includes('hindi') || v.name.toLowerCase().includes('india'));
+                    // Prioritize male voice
+                    const maleHindiVoice = hindiVoices.find(v => v.name.toLowerCase().includes('hemant') || v.name.toLowerCase().includes('male'));
+                    if (maleHindiVoice) {
+                        utterance.voice = maleHindiVoice;
+                    } else if (hindiVoices.length > 0) {
+                        utterance.voice = hindiVoices[0]; // fallback
+                    }
+                } else {
+                    const engVoices = voices.filter(v => v.lang.includes('en-US') || v.lang.includes('en-GB') || v.lang.startsWith('en'));
+                    // Prioritize male voice, avoid known female voices
+                    const maleEngVoice = engVoices.find(v => {
+                        const name = v.name.toLowerCase();
+                        return (name.includes('david') || name.includes('mark') || name.includes('guy') || name.includes('google us english')) && 
+                               !(name.includes('zira') || name.includes('jenny') || name.includes('aria'));
+                    });
+                    
+                    if (maleEngVoice) {
+                        utterance.voice = maleEngVoice;
+                    } else if (engVoices.length > 0) {
+                        // Fallback to first non-female voice if possible
+                        const nonFemale = engVoices.find(v => {
+                            const name = v.name.toLowerCase();
+                            return !(name.includes('zira') || name.includes('jenny') || name.includes('aria'));
+                        });
+                        utterance.voice = nonFemale || engVoices[0];
+                    }
+                }
+                
+                utterance.onstart = () => { isSpeaking = true; };
+                utterance.onend = () => { 
+                    isSpeaking = false; 
+                    document.getElementById('subtitle').innerText = "";
+                    if (headMesh) {
+                        for(let i = 0; i < headMesh.morphTargetInfluences.length; i++) {
+                            headMesh.morphTargetInfluences[i] = 0;
+                        }
+                    }
+                };
+                speechSynthesis.speak(utterance);
+                
+            } else if (data.state === 'IDLE') {
+                document.getElementById('subtitle').innerText = "";
+            }
+        };
+        
+        // 4. Render and Animation Loop
+        function animate() {
+            requestAnimationFrame(animate);
+            const time = clock.getElapsedTime();
+            
+            if (controls) controls.update();
+            
+            if (avatar) {
+                // Realistic idle breathing animation (slight up and down y-axis movement)
+                avatar.position.y = Math.sin(time * 2) * 0.02;
+                
+                // Slowly rotate particles for a cyber-matrix effect
+                particlesMesh.rotation.y = time * 0.05;
+                particlesMesh.rotation.x = time * 0.02;
+                
+                // Lip-sync morph target animation
+                if (isSpeaking && headMesh && headMesh.morphTargetDictionary) {
+                    const visemes = ['viseme_aa', 'viseme_O', 'viseme_E', 'viseme_U', 'viseme_I'];
+                    
+                    // Reset morphs first
+                    for(let i = 0; i < headMesh.morphTargetInfluences.length; i++) {
+                        headMesh.morphTargetInfluences[i] = 0;
+                    }
+                    
+                    // Trigger a random viseme periodically to simulate speech mouth movement
+                    if (Math.floor(time * 15) % 2 === 0) {
+                        const randomViseme = visemes[Math.floor(Math.random() * visemes.length)];
+                        if (headMesh.morphTargetDictionary[randomViseme] !== undefined) {
+                            const idx = headMesh.morphTargetDictionary[randomViseme];
+                            headMesh.morphTargetInfluences[idx] = Math.random() * 0.8 + 0.2;
+                        }
+                    }
+                }
+            }
+            
+            renderer.render(scene, camera);
+        }
+        animate();
+        
+        // Handle window resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
